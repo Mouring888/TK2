@@ -1,0 +1,9 @@
+# secrets — never commit
+.env
+*.env
+# data & outputs
+data/
+*.csv
+!tests/**/*.csv
+__pycache__/
+.pytest_cache/
