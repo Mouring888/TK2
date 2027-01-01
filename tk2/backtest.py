@@ -36,6 +36,47 @@ class Trade:
     r_multiple: float
     exit_reason: str
     reason: str
+    tp_source: str = "R"
+
+
+def plan_targets(entry: float, risk: float, d: int, targets, p: Params):
+    """Return (tp1, tp2, source label) for a trade.
+
+    tp_mode "r": tp1 = tp1_r R, tp2 = tp2_r R.
+    tp_mode "liquidity" (spec 5.3), using resting liquidity between tp_min_r and tp_max_r:
+      tp1 = the nearer of tp1_r R and the nearest liquidity;
+      tp2 = the nearest liquidity at or beyond tp2_r R, else the farthest liquidity
+            beyond tp1, else tp2_r R.
+    """
+    r_tp1, r_tp2 = entry + d * p.tp1_r * risk, entry + d * p.tp2_r * risk
+    if p.tp_mode != "liquidity":
+        return r_tp1, r_tp2, "R"
+    dist = [((x - entry) * d / risk, x, lab) for x, lab in targets]
+    dist = sorted(t for t in dist if p.tp_min_r <= t[0] <= p.tp_max_r)
+    if not dist:
+        return r_tp1, r_tp2, "R"
+    first_r, first_px, first_lab = dist[0]
+    if first_r < p.tp1_r:
+        tp1, src1 = first_px, first_lab
+    else:
+        tp1, src1 = r_tp1, "R"
+    tp1_r = (tp1 - entry) * d / risk
+    beyond = [t for t in dist if t[0] >= p.tp2_r]
+    further = [t for t in dist if t[0] > tp1_r]
+    if beyond:
+        _, tp2, src2 = beyond[0]
+    elif further:
+        _, tp2, src2 = further[-1]
+    else:
+        tp2, src2 = r_tp2, "R"
+    return tp1, tp2, f"{src1}/{src2}"
+
+
+def has_room(entry: float, risk: float, d: int, targets, p: Params) -> bool:
+    """False if liquidity in the trade's direction sits closer than min_room_r R (spec 2.4 filter)."""
+    if p.min_room_r <= 0:
+        return True
+    return all((x - entry) * d / risk >= p.min_room_r for x, _ in targets if (x - entry) * d > 0)
 
 
 def run(df: pd.DataFrame, p: Params) -> tuple[list[Trade], pd.Series]:
@@ -59,11 +100,14 @@ def run(df: pd.DataFrame, p: Params) -> tuple[list[Trade], pd.Series]:
             entry = o[t] + d * p.spread / 2
             risk_per_unit = (entry - pending.stop) * d
             day = dates[t]
-            if risk_per_unit > 0 and per_day.get(day, 0) < p.max_trades_per_day:
+            targets = getattr(pending, "targets", [])
+            if risk_per_unit > 0 and per_day.get(day, 0) < p.max_trades_per_day \
+                    and has_room(entry, risk_per_unit, d, targets, p):
                 risk_usd = equity * p.risk_pct / 100
                 units = risk_usd / risk_per_unit
+                tp1, tp2, tp_src = plan_targets(entry, risk_per_unit, d, targets, p)
                 pos = dict(d=d, entry=entry, stop=pending.stop, orig_stop=pending.stop,
-                           tp1=entry + d * p.tp1_r * risk_per_unit, tp2=entry + d * p.tp2_r * risk_per_unit,
+                           tp1=tp1, tp2=tp2, tp_src=tp_src,
                            units=units, open_units=units, risk_usd=risk_usd, realised=-units * p.commission_per_unit,
                            t0=t, tp1_done=False, reason=pending.reason)
                 per_day[day] = per_day.get(day, 0) + 1
@@ -101,7 +145,7 @@ def run(df: pd.DataFrame, p: Params) -> tuple[list[Trade], pd.Series]:
                     tp1=round(pos["tp1"], 3), tp2=round(pos["tp2"], 3), units=round(pos["units"], 4),
                     risk_usd=round(pos["risk_usd"], 2), pnl_usd=round(pos["realised"], 2),
                     r_multiple=round(pos["realised"] / pos["risk_usd"], 3) if pos["risk_usd"] else 0.0,
-                    exit_reason=exit_reason, reason=pos["reason"]))
+                    exit_reason=exit_reason, reason=pos["reason"], tp_source=pos["tp_src"]))
                 pos = None
 
         # ---- strategy sees this bar's close (always called to keep state in sync)

@@ -46,6 +46,8 @@ class Features:
     bsl_swept: bool = False
     bsl_levels: list = field(default_factory=list)
     ssl_levels: list = field(default_factory=list)
+    liq_up: list = field(default_factory=list)     # [(price, label)] resting liquidity above close, nearest first
+    liq_down: list = field(default_factory=list)   # [(price, label)] resting liquidity below close, nearest first
 
 
 class _Structure:
@@ -145,6 +147,24 @@ class SMCEngine:
             if all(abs(level - x) > tol for x in levels):
                 levels.append(level)
 
+    def _liquidity_targets(self, price: float):
+        """Resting liquidity a trade could target: equal-high/low pools (BSL/SSL),
+        the swing range extremes and the unbroken internal structure high/low."""
+        up = [(x, "BSL") for x in self.bsl]
+        down = [(x, "SSL") for x in self.ssl]
+        if np.isfinite(self.range_high):
+            up.append((float(self.range_high), "SWING_HIGH"))
+        if np.isfinite(self.range_low):
+            down.append((float(self.range_low), "SWING_LOW"))
+        ih, il = self.internal.high, self.internal.low
+        if ih is not None and not ih[2]:
+            up.append((float(ih[0]), "INT_HIGH"))
+        if il is not None and not il[2]:
+            down.append((float(il[0]), "INT_LOW"))
+        up = sorted({(x, lab) for x, lab in up if x > price})
+        down = sorted({(x, lab) for x, lab in down if x < price}, reverse=True)
+        return up, down
+
     # --------------------------------------------------------------------- step
     def step(self, t: int) -> Features:
         p, o, h, l, c, v = self.p, self.o, self.h, self.l, self.c, self.v
@@ -232,6 +252,7 @@ class SMCEngine:
 
         # ---- premium / discount
         f.range_high, f.range_low = self.range_high, self.range_low
+        f.liq_up, f.liq_down = self._liquidity_targets(c[t])
         rng = self.range_high - self.range_low
         if np.isfinite(rng) and rng > 0:
             f.pd = float(np.clip((c[t] - self.range_low) / rng, 0.0, 1.0))

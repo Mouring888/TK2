@@ -74,6 +74,10 @@ class Params:
     tp1_close_pct: float = 0.5
     move_sl_be_after_tp1: bool = True
     sl_buffer_pips: float = 5
+    tp_mode: str = "r"           # "r": fixed 1R/2R | "liquidity": target resting liquidity (spec 5.3)
+    tp_min_r: float = 0.5        # ignore liquidity closer than this many R
+    tp_max_r: float = 5.0        # ignore liquidity farther than this many R
+    min_room_r: float = 0.0      # skip the trade if the nearest opposing liquidity is closer than this (0 = off)
 
     # --- mode ---
     mode: str = "smc"   # "smc" | "pattern" | "combined"

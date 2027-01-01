@@ -43,6 +43,28 @@ python -m tk2.backtest --synthetic 20000 --mode all
 
 `--set` ใช้ได้กับพารามิเตอร์ที่เป็นตัวเลข/ข้อความ/true-false ใน `tk2/config.py`
 
+## TP ตาม Liquidity
+
+ตั้ง `--set tp_mode=liquidity` (ค่าเริ่มต้นคือ `r` = TP1 1R / TP2 2R)
+
+เป้าที่ใช้ได้ คือ liquidity ที่ยังไม่ถูกกวาด ในทิศของเทรด:
+
+| ป้าย | ที่มา |
+|---|---|
+| `BSL` / `SSL` | กลุ่ม equal highs / lows ≥ 3 จุด |
+| `SWING_HIGH` / `SWING_LOW` | จุดสุดของกรอบ swing (ใช้คำนวณ PD) |
+| `INT_HIGH` / `INT_LOW` | swing ย่อย (internal) ล่าสุดที่ยังไม่ถูกทะลุ |
+
+กติกา (นับเฉพาะเป้าที่อยู่ห่าง `tp_min_r`–`tp_max_r` R, ค่าเริ่มต้น 0.5–5R):
+- **TP1** = ตัวที่ใกล้กว่า ระหว่าง 1R กับ liquidity ตัวแรก
+- **TP2** = liquidity ตัวแรกที่ไกล ≥ 2R → ถ้าไม่มี ใช้ตัวไกลสุดที่เลย TP1 → ถ้าไม่มีเลย ใช้ 2R
+- คอลัมน์ `tp_source` ในไฟล์ trades บอกที่มา เช่น `INT_HIGH/BSL` หรือ `R/SWING_HIGH`
+- `min_room_r` (ค่าเริ่มต้น 0 = ปิด): ข้ามเทรดถ้ามี liquidity ขวางอยู่ใกล้กว่า N R (ตัวกรองในสเปกหัวข้อ 2.4)
+
+```bash
+python -m tk2.backtest --csv data/XAUUSD_M15.csv --tz Etc/GMT-2 --mode all --set tp_mode=liquidity
+```
+
 ## กติกาการจำลอง (ตั้งใจให้ระมัดระวัง)
 
 - สัญญาณเกิดตอนแท่งปิด → เข้าออเดอร์ที่ราคาเปิดของแท่งถัดไป + ครึ่งหนึ่งของ spread
@@ -66,7 +88,7 @@ python -m tk2.backtest --synthetic 20000 --mode all
 
 ## ข้อจำกัดที่รู้อยู่
 
-- TP ใช้ 1R/2R ยังไม่ใช้เป้า liquidity / POC / VAH / VAL
+- TP ตาม liquidity ทำแล้ว แต่ยังไม่มีเป้า POC / VAH / VAL
 - ยังไม่มี Market Profile (POC/VAH/VAL), IDM และตัวกรองข่าว
 - ยังไม่มี walk-forward optimization (สเปกหัวข้อ 8 ข้อ 4)
 - ค่า `[TBD]`/`[inferred]` ในสเปกเป็นค่าตั้งต้น ต้องทดสอบกับข้อมูลจริง

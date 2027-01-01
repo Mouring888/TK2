@@ -260,6 +260,7 @@ volume[0] > 1.5 × volume[1]
 | TP3 (ถ้ามี) | — | swing high/low ถัดไป |
 
 - เมื่อ TP1 สำเร็จ เลื่อน SL ไปจุดทุน (BE)
+- โค้ด: `tp_mode=liquidity` ใช้ BSL/SSL, swing high/low และ internal high/low เป็นเป้า (ยังไม่มี POC/VAH/VAL) ดูรายละเอียดใน [backtest.md](backtest.md)
 
 ---
 

@@ -2,7 +2,7 @@
 (docs/strategy-spec.md sections 1, 3, 4, 5)."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -20,6 +20,7 @@ class Signal:
     score: int
     factors: int
     reason: str
+    targets: list = field(default_factory=list)   # [(price, label)] liquidity in the trade's direction, nearest first
 
 
 def score(f: Features, direction: int, p: Params) -> tuple[int, int]:
@@ -79,7 +80,7 @@ class Strategy:
                 if s < p.min_score or n < p.min_factors:
                     continue
                 stop = (min(zone.bottom, self.l[t]) - buf) if d == 1 else (max(zone.top, self.h[t]) + buf)
-                return Signal(t, d, stop, s, n, f"SMC {zone.kind} d={d}")
+                return Signal(t, d, stop, s, n, f"SMC {zone.kind} d={d}", f.liq_up if d == 1 else f.liq_down)
             return None
 
         # ---- pattern based modes: confirm a pending pattern first
@@ -97,7 +98,8 @@ class Strategy:
                     ok = ok and self.pending_zone is not None
                 if ok:
                     stop = (pat.low - buf) if d == 1 else (pat.high + buf)
-                    sig = Signal(t, d, stop, s, n, f"{pat.kind} {pat.name} grade {pat.grade}")
+                    sig = Signal(t, d, stop, s, n, f"{pat.kind} {pat.name} grade {pat.grade}",
+                                 f.liq_up if d == 1 else f.liq_down)
         self.pending, self.pending_zone = None, None
 
         # ---- look for a new pattern ending on this bar

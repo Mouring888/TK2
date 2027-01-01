@@ -143,8 +143,8 @@ def test_engine_has_no_lookahead():
 class _OneSignal:
     """Strategy stub that emits a single signal at bar `at`."""
 
-    def __init__(self, at, direction, stop):
-        self.at, self.direction, self.stop = at, direction, stop
+    def __init__(self, at, direction, stop, targets=()):
+        self.at, self.direction, self.stop, self.targets = at, direction, stop, list(targets)
 
     def __call__(self, df, p):
         stub = self
@@ -156,12 +156,12 @@ class _OneSignal:
                 self.o, self.h, self.l, self.c = eng.o, eng.h, eng.l, eng.c
 
             def on_bar(self, t):
-                return Signal(t, stub.direction, stub.stop, 100, 5, "test") if t == stub.at else None
+                return Signal(t, stub.direction, stub.stop, 100, 5, "test", stub.targets) if t == stub.at else None
         return S()
 
 
-def _run(monkeypatch, rows, at, d, stop, **kw):
-    monkeypatch.setattr(bt, "Strategy", _OneSignal(at, d, stop))
+def _run(monkeypatch, rows, at, d, stop, targets=(), **kw):
+    monkeypatch.setattr(bt, "Strategy", _OneSignal(at, d, stop, targets))
     p = Params(spread=0.0, **kw)
     return bt.run(bars(rows), p)
 
@@ -210,3 +210,58 @@ def test_smoke_all_modes_run():
         trades, curve = bt.run(df, Params(mode=m))
         assert len(curve) == len(df)
         assert all(abs(t.r_multiple) < 10 for t in trades)
+
+
+# ---------------------------------------------------------------- liquidity take-profit
+LIQ = Params(tp_mode="liquidity")
+
+
+def test_plan_targets_r_mode_ignores_liquidity():
+    assert bt.plan_targets(2000, 2, 1, [(2001, "BSL")], Params()) == (2002, 2004, "R")
+
+
+def test_plan_targets_near_pool_becomes_tp1_and_far_pool_tp2():
+    # R = 2: pool at 1.5 (0.75R) -> TP1, pool at 2007 (3.5R) -> TP2
+    tp1, tp2, src = bt.plan_targets(2000, 2, 1, [(2001.5, "INT_HIGH"), (2007, "BSL")], LIQ)
+    assert (tp1, tp2, src) == (2001.5, 2007, "INT_HIGH/BSL")
+
+
+def test_plan_targets_short_and_fallbacks():
+    # only liquidity at 1.5R below: TP1 stays 1R, TP2 = that pool (farthest beyond TP1)
+    assert bt.plan_targets(2000, 2, -1, [(1997, "SSL")], LIQ) == (1998, 1997, "R/SSL")
+    # pools too close (<0.5R) or too far (>5R) are ignored -> plain R targets
+    assert bt.plan_targets(2000, 2, 1, [(2000.5, "BSL"), (2020, "SWING_HIGH")], LIQ) == (2002, 2004, "R")
+
+
+def test_has_room_filter():
+    p = Params(min_room_r=1.0)
+    assert not bt.has_room(2000, 2, 1, [(2001, "BSL")], p)
+    assert bt.has_room(2000, 2, 1, [(2003, "BSL")], p)
+    assert bt.has_room(2000, 2, 1, [(2001, "BSL")], Params())   # off by default
+
+
+def test_backtest_exits_at_liquidity_target(monkeypatch):
+    rows = [(2000, 2001, 1999, 2000)] * 2 + [
+        (2000, 2000.5, 1999.5, 2000),   # entry 2000, stop 1998 (R = 2)
+        (2000, 2001.6, 1999.9, 2001.5), # INT_HIGH 2001.5 -> TP1 (0.75R)
+        (2001.5, 2007.2, 2001.0, 2007), # BSL 2007 -> TP2 (3.5R)
+    ]
+    trades, _ = _run(monkeypatch, rows, at=1, d=1, stop=1998.0,
+                     targets=[(2001.5, "INT_HIGH"), (2007, "BSL")], tp_mode="liquidity")
+    t = trades[0]
+    assert (t.exit_reason, t.tp1, t.tp2, t.tp_source) == ("TP2", 2001.5, 2007, "INT_HIGH/BSL")
+    assert t.r_multiple == pytest.approx(0.5 * 0.75 + 0.5 * 3.5)
+
+
+def test_engine_liquidity_targets_sorted_and_on_correct_side():
+    df = synthetic(2000, seed=4)
+    eng = SMCEngine(df, Params())
+    c = df["close"].to_numpy()
+    seen = 0
+    for t in range(len(df)):
+        f = eng.step(t)
+        ups, downs = [x for x, _ in f.liq_up], [x for x, _ in f.liq_down]
+        assert all(x > c[t] for x in ups) and ups == sorted(ups)
+        assert all(x < c[t] for x in downs) and downs == sorted(downs, reverse=True)
+        seen += bool(ups) + bool(downs)
+    assert seen > 0
